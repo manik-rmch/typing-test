@@ -27,6 +27,7 @@
   <nav class="nav no-print" id="nav">
     <button class="active" data-page="home">ড্যাশবোর্ড</button>
     <button data-page="test">টাইপিং পরীক্ষা</button>
+    <button data-page="sheet">Sheet Mode</button>
     <button data-page="history">পরীক্ষার ইতিহাস</button>
     <button data-page="settings">সেটিংস</button>
     <button data-page="help">নির্দেশিকা</button>
@@ -45,6 +46,17 @@
       </div><div class="actions"><button onclick="startQuick()">টাইপিং শুরু</button></div></div>
       <div class="card span-5"><h2 class="title">পরীক্ষার লক্ষ্য</h2><div class="stats" style="grid-template-columns:repeat(2,1fr)"><div class="stat"><b id="goalWpm">২০</b><span>WPM লক্ষ্য (স্পেসসহ)</span></div><div class="stat"><b id="goalAcc">৯৫%</b><span>Accuracy লক্ষ্য</span></div></div><div class="actions" style="margin:8px 0 12px"><button class="secondary" onclick="showPage('settings')">লক্ষ্য পরিবর্তন</button></div></div>
       <div class="card span-12"><h2 class="title">সাম্প্রতিক পরীক্ষা</h2><div id="recentResults"></div></div>
+    </div>
+  </section>
+  <section id="page-sheet" class="page hidden">
+    <div class="card">
+      <div class="section-head"><div><h2 class="title">Sheet Mode</h2><div class="muted">প্যাসেজ বেছে A4 সাইজের টেস্ট শিট (ফন্ট ১২) PDF হিসেবে ডাউনলোড করুন, তারপর শিট দেখে দেখে টাইপ করুন। প্যাসেজ এখানে দেখানো হয় না।</div></div></div>
+      <div class="formgrid">
+        <div class="field"><label for="sheetLang">ভাষা</label><select id="sheetLang"><option value="bn">বাংলা</option><option value="en">ইংরেজি</option></select></div>
+        <div class="field"><label for="sheetPassage">প্যাসেজ</label><select id="sheetPassage"></select></div>
+      </div>
+      <div class="actions"><button id="sheetDownloadBtn" type="button">Download Test Sheet</button></div>
+      <div class="muted small" id="sheetNote" style="margin-top:10px" aria-live="polite"></div>
     </div>
   </section>
   <section id="page-test" class="page hidden">
@@ -207,6 +219,121 @@
       paint();host.appendChild(btn);
     }
   }catch(e){}
+})();
+</script>
+<script>
+/* Sheet Mode: নির্বাচিত একটি প্যাসেজ A4 PDF শিট (ফন্ট ১২pt) হিসেবে সরাসরি ডাউনলোড */
+(function(){
+  var LIB='https://cdnjs.cloudflare.com/ajax/libs/html2pdf.js/0.10.1/html2pdf.bundle.min.js';
+  var PW=794,PH=1122,PAD=76,CW=PW-2*PAD,CH=PH-2*PAD,FS=16,LH=28.8;   // A4 = 794px প্রস্থ (96dpi), মার্জিন ≈২০মিমি, ১২pt = 16px
+  function $(id){return document.getElementById(id)}
+  function esc(s){return String(s).replace(/[&<>"]/g,function(c){return {'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]})}
+  function all(){try{return W||[]}catch(e){return []}}
+  function fillList(){
+    var lang=$('sheetLang').value,sel=$('sheetPassage'),old=sel.value;
+    var list=all().filter(function(p){return p.lang===lang});
+    sel.innerHTML=list.map(function(p){return '<option value="'+esc(p.id)+'">'+esc(p.title)+'</option>'}).join('');
+    if(list.some(function(p){return p.id===old}))sel.value=old;
+    $('sheetDownloadBtn').disabled=!list.length;
+    $('sheetNote').textContent=list.length?'':'এই ভাষায় কোনো প্যাসেজ নেই।';
+  }
+  function loadLib(){
+    return new Promise(function(res,rej){
+      if(window.html2pdf)return res();
+      var s=document.createElement('script');s.src=LIB;s.onload=function(){window.html2pdf?res():rej(new Error('lib'))};s.onerror=function(){rej(new Error('lib'))};document.head.appendChild(s);
+    });
+  }
+  function fam(bn){return bn?'"Hind Siliguri","Noto Sans Bengali","Nirmala UI","Kalpurush",sans-serif':'"Times New Roman",Times,serif'}
+  // লাইন ধরে ভাগ করে পাতায় সাজানো, যাতে কোনো লাইন পাতার মাঝখানে না কাটে
+  function buildPages(p){
+    var bn=p.lang==='bn',wrap=document.createElement('div');
+    wrap.style.cssText='position:fixed;left:-10000px;top:0;width:'+PW+'px;background:#fff';
+    var meas=document.createElement('div');
+    meas.style.cssText='width:'+CW+'px;font:'+FS+'px/'+LH+'px '+fam(bn)+';color:#000;white-space:normal;visibility:hidden';
+    var titleEl=document.createElement('div');
+    titleEl.style.cssText='font-weight:700;font-size:21px;line-height:1.4;text-align:center;margin-bottom:20px';
+    titleEl.textContent=p.title;
+    meas.appendChild(titleEl);
+    var paras=String(p.text).split(/\r?\n+/).map(function(x){return x.trim()}).filter(Boolean),pEls=[];
+    paras.forEach(function(t){
+      var d=document.createElement('div');
+      d.innerHTML=t.split(/\s+/).map(function(w){return '<span>'+esc(w)+'</span>'}).join(' ');
+      meas.appendChild(d);pEls.push(d);
+    });
+    wrap.appendChild(meas);document.body.appendChild(wrap);
+    var titleH=titleEl.offsetHeight+20;
+    var paraLines=pEls.map(function(d){
+      var lines=[],top=null,cur=[];
+      d.querySelectorAll('span').forEach(function(sp){
+        var t=Math.round(sp.offsetTop);
+        if(top===null)top=t;
+        if(t!==top){lines.push(cur.join(' '));cur=[];top=t}
+        cur.push(sp.textContent);
+      });
+      if(cur.length)lines.push(cur.join(' '));
+      return lines;
+    });
+    document.body.removeChild(wrap);
+    // পাতায় ভাগ
+    var pages=[[{k:'title',h:titleH}]],used=titleH;
+    paraLines.forEach(function(lines,pi){
+      lines.forEach(function(text,li){
+        var gap=(li===0&&pi>0)?LH/2:0;
+        if(used+gap+LH>CH){pages.push([]);used=0;gap=0}
+        if(gap)pages[pages.length-1].push({k:'gap',h:gap});
+        pages[pages.length-1].push({k:'line',h:LH,t:text});
+        used+=gap+LH;
+      });
+    });
+    var root=document.createElement('div');root.style.cssText='width:'+PW+'px;background:#fff';
+    pages.forEach(function(items){
+      var pg=document.createElement('div');
+      pg.style.cssText='width:'+PW+'px;height:'+PH+'px;box-sizing:border-box;padding:'+PAD+'px;background:#fff;color:#000;overflow:hidden;font:'+FS+'px/'+LH+'px '+fam(bn);
+      items.forEach(function(it){
+        var d=document.createElement('div');
+        if(it.k==='title'){d.style.cssText='font-weight:700;font-size:21px;line-height:1.4;text-align:center;margin-bottom:20px';d.textContent=p.title}
+        else if(it.k==='gap'){d.style.cssText='height:'+it.h+'px'}
+        else{d.style.cssText='height:'+LH+'px;white-space:nowrap';d.textContent=it.t}
+        pg.appendChild(d);
+      });
+      root.appendChild(pg);
+    });
+    var holder=document.createElement('div');holder.style.cssText='position:fixed;left:-10000px;top:0';holder.appendChild(root);document.body.appendChild(holder);
+    return {root:root,holder:holder,count:pages.length};
+  }
+  function fileName(p){
+    var t=String(p.title).replace(/[\\\/:*?"<>|\u0000-\u001f]/g,' ').replace(/\s+/g,' ').trim().slice(0,60);
+    return 'Test-Sheet_'+(t||p.id)+'.pdf';
+  }
+  async function download(){
+    var btn=$('sheetDownloadBtn'),note=$('sheetNote');
+    var p=all().filter(function(x){return x.id===$('sheetPassage').value&&x.lang===$('sheetLang').value})[0];
+    if(!p){note.textContent='প্যাসেজ বেছে নিন।';return}
+    btn.disabled=true;note.textContent='শিট তৈরি হচ্ছে, একটু অপেক্ষা করুন…';
+    var built=null;
+    try{
+      await loadLib();
+      try{await document.fonts.load(FS+'px "Hind Siliguri"',p.title+p.text);await document.fonts.ready}catch(e){}
+      built=buildPages(p);
+      await window.html2pdf().set({
+        margin:0,filename:fileName(p),image:{type:'jpeg',quality:0.98},
+        html2canvas:{scale:2,useCORS:true,backgroundColor:'#ffffff',scrollX:0,scrollY:0},
+        jsPDF:{unit:'mm',format:'a4',orientation:'portrait'},pagebreak:{mode:['css']}
+      }).from(built.root).save();
+      note.textContent='শিট ডাউনলোড হয়েছে ('+built.count+' পাতা)।';
+    }catch(e){
+      note.textContent=(e&&e.message==='lib')?'PDF তৈরির লাইব্রেরি লোড হয়নি। ইন্টারনেট সংযোগ দেখে আবার চেষ্টা করুন।':'শিট তৈরি করা যায়নি। আবার চেষ্টা করুন।';
+    }finally{
+      if(built&&built.holder.parentNode)built.holder.parentNode.removeChild(built.holder);
+      btn.disabled=!$('sheetPassage').options.length;
+    }
+  }
+  var page=$('page-sheet');
+  if(!page)return;
+  $('sheetLang').addEventListener('change',fillList);
+  $('sheetDownloadBtn').addEventListener('click',download);
+  new MutationObserver(function(){if(!page.classList.contains('hidden'))fillList()}).observe(page,{attributes:true,attributeFilter:['class']});
+  fillList();
 })();
 </script>
 </body>
